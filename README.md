@@ -1,3 +1,15 @@
+> **Fork (hotamago/zalo-mcp)** of javis-zalo 1.9.0, adding a mode that runs next to your own Zalo Web tab:
+>
+> - `mcp start --no-listen` opens no WebSocket (Zalo keeps one per account), so Zalo Web stays connected.
+>   Sends go over HTTP; groups listed in `pollGroups` (`~/.zalo-agent-cli/mcp-config.json`) are polled with
+>   `getGroupChatHistory` every `limits.groupPollInterval` (default 90s). DMs and file sends are not available.
+>   `zalo_fetch_group_history` reads any group on demand.
+> - `--browser-sync` takes the session from the companion Chrome extension (`extension/`): all zalo.me cookies,
+>   `z_uuid` and the user agent, pushed on browser start, page load, cookie change and every 15 minutes, to
+>   `127.0.0.1:18930` with a local token. Install: `node src/index.js mcp extension --out <folder>`, then
+>   chrome://extensions > Developer mode > Load unpacked > that folder, and open chat.zalo.me once.
+> - `login --credentials` also accepts `{z_uuid, userAgent, cookie: "<Cookie header>"}`.
+
 # javis-zalo
 
 Zalo command-line tool and MCP server maintained for [Javis OS](https://github.com/blogminhquy/javis-os).

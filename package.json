@@ -16,7 +16,8 @@
     "src/utils",
     "!src/**/*.test.js",
     "LICENSE",
-    "DISCLAIMER.md"
+    "DISCLAIMER.md",
+    "extension"
   ],
   "scripts": {
     "test": "node --test src/*.test.js src/**/*.test.js",

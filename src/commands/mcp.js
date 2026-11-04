@@ -5,7 +5,7 @@
  * IMPORTANT: All diagnostic output uses console.error() — stdout is the MCP transport channel.
  */
 
-import { getApi, getOwnId, autoLogin, clearSession, setSelfListen } from "../core/zalo-client.js";
+import { getApi, getOwnId, autoLogin, clearSession, setSelfListen, isLoggedIn } from "../core/zalo-client.js";
 import { join } from "node:path";
 import { CONFIG_DIR } from "../core/credentials.js";
 import { GroupJoinLog, joinRecordsFromEvent, joinToBufferMessage } from "../mcp/group-joins.js";
@@ -25,6 +25,7 @@ import { ZaloNotifier } from "../mcp/notifier.js";
 import { ThreadNameCache } from "../mcp/thread-name-cache.js";
 import { autoDownloadMedia, isDownloadableMedia } from "../mcp/media-downloader.js";
 import { GroupPoller } from "../mcp/group-poller.js";
+import { DEFAULT_SYNC_PORT, loadOrCreateToken, startBrowserSync } from "../mcp/browser-sync.js";
 
 /** Zalo close code for duplicate web session — fatal, do not retry */
 const CLOSE_DUPLICATE = 3000;
@@ -35,6 +36,21 @@ const THRASH_WARN_AT = 3; // consecutive rapid closes before warning about multi
 
 export function registerMCPCommands(program) {
     const mcp = program.command("mcp").description("MCP server for AI agent integration");
+
+    mcp.command("extension")
+        .description("Write the companion Chrome extension (session sync) to a folder, with this machine's token")
+        .requiredOption("--out <dir>", "Target folder, then load it in chrome://extensions > Load unpacked")
+        .option("--port <port>", "Port of `mcp start --browser-sync`", String(DEFAULT_SYNC_PORT))
+        .action(async (opts) => {
+            const { cpSync, mkdirSync, writeFileSync } = await import("node:fs");
+            const { fileURLToPath } = await import("node:url");
+            const src = fileURLToPath(new URL("../../extension/", import.meta.url));
+            mkdirSync(opts.out, { recursive: true });
+            for (const f of ["manifest.json", "background.js", "content.js"]) cpSync(join(src, f), join(opts.out, f));
+            const cfg = { port: Number(opts.port), token: loadOrCreateToken() };
+            writeFileSync(join(opts.out, "config.js"), `self.ZALO_MCP = ${JSON.stringify(cfg)};\n`);
+            console.error(`Extension written to ${opts.out}`);
+        });
 
     mcp.command("start")
         .description("Start MCP server (stdio or HTTP transport)")
@@ -48,6 +64,10 @@ export function registerMCPCommands(program) {
             "Do not open Zalo's WebSocket, so a Zalo Web tab on the same account keeps working. " +
                 "Sends go over HTTP; new group messages are polled (pollGroups). DMs and file sends are unavailable.",
         )
+        .option(
+            "--browser-sync [port]",
+            `Accept the Zalo Web session pushed by the companion Chrome extension (default port ${DEFAULT_SYNC_PORT})`,
+        )
         .option("--poll-groups <ids>", "Comma-separated group ids to poll with --no-listen (adds to pollGroups)")
         .action(async (opts) => {
             // Perform login explicitly here — preAction hook skips "mcp".
@@ -55,11 +75,38 @@ export function registerMCPCommands(program) {
             // selfListen: a join event where THIS account added the member is "self" to zca-js and
             // would be dropped. Own chat messages go to the live buffer flagged isSelf (see below).
             setSelfListen(true);
+            let browserSync = null;
+            let firstSession = null;
+            let onNewSession = null; // set once the name cache exists
+            if (opts.browserSync) {
+                const port = opts.browserSync === true ? DEFAULT_SYNC_PORT : Number(opts.browserSync);
+                const gotSession = new Promise((resolve) => (firstSession = resolve));
+                browserSync = startBrowserSync({
+                    port,
+                    token: loadOrCreateToken(),
+                    onSession: () => {
+                        firstSession?.();
+                        onNewSession?.();
+                    },
+                });
+                browserSync.firstSession = gotSession;
+            }
             try {
                 await autoLogin(true);
             } catch (e) {
                 console.error("[mcp] Auto-login failed:", e.message);
-                process.exit(1);
+                if (!browserSync) process.exit(1);
+            }
+            if (!isLoggedIn()) {
+                if (!browserSync) {
+                    console.error("[mcp] Not logged in. Run: javis-zalo login");
+                    process.exit(1);
+                }
+                // Saved session missing or expired. The extension pushes on browser start, on any cookie
+                // change and every 15 minutes. --no-listen serves tools meanwhile (they fail until then);
+                // the listener mode needs a session to start, so it waits.
+                console.error("[mcp] Not logged in yet - waiting for the browser extension to push the session...");
+                if (opts.listen !== false) await browserSync.firstSession;
             }
 
             // Load MCP config (config path option reserved for future use)
@@ -96,6 +143,7 @@ export function registerMCPCommands(program) {
             } catch (e) {
                 console.error("[mcp] Thread name cache init failed (non-fatal):", e.message);
             }
+            onNewSession = () => nameCache.init(getApi()).catch(() => {});
 
             // Start MCP server — stdio (default) or HTTP
             let httpServer = null;
@@ -106,12 +154,12 @@ export function registerMCPCommands(program) {
                         console.error(`[mcp] Invalid port: ${opts.http}. Must be 1-65535.`);
                         process.exit(1);
                     }
-                    const deps = { api: getApi(), buffer, filter, config, nameCache, historyStore, joinLog, syncLog };
+                    const deps = { api: isLoggedIn() ? getApi() : null, buffer, filter, config, nameCache, historyStore, joinLog, syncLog };
                     const authToken = opts.auth?.trim() || null;
                     httpServer = createHTTPServer(registerTools, deps, port, authToken, opts.host || "127.0.0.1");
                     console.error(`[mcp] HTTP server started on port ${port}`);
                 } else {
-                    await createMCPServer(getApi(), buffer, filter, config, nameCache, historyStore, joinLog, syncLog);
+                    await createMCPServer(isLoggedIn() ? getApi() : null, buffer, filter, config, nameCache, historyStore, joinLog, syncLog);
                 }
             } catch (e) {
                 console.error("[mcp] Failed to start MCP server:", e.message);
@@ -119,7 +167,7 @@ export function registerMCPCommands(program) {
             }
 
             // Setup notifier (sends to Zalo group when agent is offline)
-            const notifier = new ZaloNotifier(getApi(), config);
+            const notifier = new ZaloNotifier(isLoggedIn() ? getApi() : null, config);
 
             let reconnectCount = 0;
             let shuttingDown = false;
@@ -514,6 +562,7 @@ export function registerMCPCommands(program) {
                 console.error("[mcp] --no-listen: WebSocket not opened. MCP server ready.");
                 process.once("SIGINT", () => {
                     poller.stop();
+                    browserSync?.close();
                     notifier?.destroy();
                     httpServer?.close();
                     process.exit(0);

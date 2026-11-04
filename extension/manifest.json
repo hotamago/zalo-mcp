@@ -1,0 +1,10 @@
+{
+    "manifest_version": 3,
+    "name": "Zalo MCP session sync",
+    "version": "1.0.0",
+    "description": "Pushes this browser's Zalo Web session (cookies, z_uuid, user agent) to the local zalo-mcp server.",
+    "permissions": ["cookies", "storage", "alarms"],
+    "host_permissions": ["https://*.zalo.me/*", "http://127.0.0.1/*"],
+    "background": { "service_worker": "background.js" },
+    "content_scripts": [{ "matches": ["https://chat.zalo.me/*"], "js": ["content.js"], "run_at": "document_idle" }]
+}

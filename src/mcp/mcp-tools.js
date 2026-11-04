@@ -95,7 +95,7 @@ export function registerTools(server, api, buffer, filter, config, nameCache, hi
      * so a tool that kept calling it could report success for a message Zalo never delivered (Javis
      * report, 22/10/2026: replies in the bot's history that never reached the customer).
      */
-    const live = () => (isLoggedIn() ? getApi() : api);
+    const live = () => (isLoggedIn() || !api ? getApi() : api);
 
     /**
      * Coverage of a read (1.5.0): whether every message of the period could be here. Omitted when the
