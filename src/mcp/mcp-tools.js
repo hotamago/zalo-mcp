@@ -2,7 +2,8 @@
  * MCP tool registrations for Zalo message access and sending.
  * Registers 15 tools: zalo_get_messages, zalo_get_history, zalo_search_history, zalo_send_message,
  * zalo_send_typing, zalo_send_file, zalo_add_reaction, zalo_list_threads, zalo_search_threads, zalo_mark_read, zalo_view_media,
- * zalo_get_group_joins, zalo_list_join_requests, zalo_review_join_requests, zalo_get_labels.
+ * zalo_get_group_joins, zalo_list_join_requests, zalo_review_join_requests, zalo_get_labels,
+ * zalo_fetch_group_history.
  */
 
 import { z } from "zod";
@@ -14,6 +15,7 @@ import { REACTIONS, reactToMessage } from "./reactions.js";
 import { MAX_FILES_PER_SEND, sendFileFromOutbox } from "./send-file.js";
 import { OUTBOX_DIR } from "../core/send-files.js";
 import { getApi, isLoggedIn } from "../core/zalo-client.js";
+import { toHistoryMessage } from "./message-normalize.js";
 
 /** Thread type constants matching zca-js ThreadType enum */
 const THREAD_USER = 0;
@@ -745,6 +747,37 @@ export function registerTools(server, api, buffer, filter, config, nameCache, hi
                 return ok({ success: true, path: localPath, mediaType: message.type });
             } catch (e) {
                 console.error("[mcp-tools] zalo_view_media error:", e.message);
+                return err(e.message);
+            }
+        },
+    );
+
+    // --- zalo_fetch_group_history --- (HTTP, works with --no-listen)
+    server.registerTool(
+        "zalo_fetch_group_history",
+        {
+            title: "Fetch Group History From Zalo",
+            description:
+                "Ask Zalo's server (HTTP, no WebSocket) for the latest messages of one group, store them in history " +
+                "and return them oldest->newest. Use it for a group that is not polled, or to refresh one before " +
+                "replying. Groups only: Zalo has no HTTP history for DMs.",
+            inputSchema: z.object({
+                groupId: z.string().describe("Group thread id"),
+                count: z.number().int().min(1).max(100).default(30).describe("How many recent messages"),
+            }),
+        },
+        async ({ groupId, count }) => {
+            try {
+                const res = await live().getGroupChatHistory(groupId, count);
+                const messages = (res?.groupMsgs || [])
+                    .map((m) => toHistoryMessage(m))
+                    .filter((m) => m.msgId)
+                    .sort((a, b) => a.timestamp - b.timestamp);
+                if (historyStore && messages.length) historyStore.ingest(groupId, messages);
+                enrichThreadNames(messages, nameCache);
+                return ok({ threadId: groupId, threadType: "group", count: messages.length, messages, more: !!res?.more });
+            } catch (e) {
+                console.error("[mcp-tools] zalo_fetch_group_history error:", e.message);
                 return err(e.message);
             }
         },

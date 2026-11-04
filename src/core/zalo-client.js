@@ -151,6 +151,43 @@ export function clearSession() {
 }
 
 /**
+ * Accept credentials copied by hand from a logged-in Zalo Web tab:
+ * - `cookie` as the raw `Cookie:` request header string ("a=1; b=2") -> cookie array for zca-js
+ * - `z_uuid` (the localStorage key Zalo Web keeps it under) as an alias of `imei`
+ * Already-normalized credentials pass through unchanged.
+ * @param {object} creds
+ * @returns {object}
+ */
+export function normalizeBrowserCredentials(creds) {
+    if (!creds || typeof creds !== "object") return creds;
+    const out = { ...creds };
+    if (!out.imei && out.z_uuid) out.imei = out.z_uuid;
+    delete out.z_uuid;
+    if (typeof out.cookie === "string") {
+        const header = out.cookie.replace(/^cookie:\s*/i, "").trim();
+        out.cookie = header
+            .split(";")
+            .map((part) => part.trim())
+            .filter(Boolean)
+            .map((part) => {
+                const eq = part.indexOf("=");
+                if (eq <= 0) return null;
+                // Domain without a leading dot is host-only in tough-cookie; "zalo.me" with hostOnly false
+                // makes the jar send it to chat.zalo.me and every API subdomain, as the browser does.
+                return {
+                    key: part.slice(0, eq).trim(),
+                    value: part.slice(eq + 1).trim(),
+                    domain: "zalo.me",
+                    path: "/",
+                    hostOnly: false,
+                };
+            })
+            .filter(Boolean);
+    }
+    return out;
+}
+
+/**
  * Login with saved credentials + proxy.
  * @param {object} creds - {imei, cookie, userAgent, language?}
  * @param {string|null} proxyUrl
@@ -158,7 +195,7 @@ export function clearSession() {
  */
 export async function loginWithCredentials(creds, proxyUrl = null) {
     const zalo = createZalo(proxyUrl);
-    const api = await zalo.login(creds);
+    const api = await zalo.login(normalizeBrowserCredentials(creds));
     const ownId = api.getOwnId?.() || null;
     setSession(api, ownId);
     return { api, ownId };

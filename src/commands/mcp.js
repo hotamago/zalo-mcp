@@ -24,6 +24,7 @@ import { createHTTPServer } from "../mcp/mcp-http-transport.js";
 import { ZaloNotifier } from "../mcp/notifier.js";
 import { ThreadNameCache } from "../mcp/thread-name-cache.js";
 import { autoDownloadMedia, isDownloadableMedia } from "../mcp/media-downloader.js";
+import { GroupPoller } from "../mcp/group-poller.js";
 
 /** Zalo close code for duplicate web session — fatal, do not retry */
 const CLOSE_DUPLICATE = 3000;
@@ -42,6 +43,12 @@ export function registerMCPCommands(program) {
         .option("--auth <token>", "Bearer token for HTTP auth (only with --http)")
         .option("--host <address>", "HTTP bind address (default: 127.0.0.1, only with --http)")
         .option("--no-self", "Keep this account's own messages out of the live feed (before 1.3.0 behaviour)")
+        .option(
+            "--no-listen",
+            "Do not open Zalo's WebSocket, so a Zalo Web tab on the same account keeps working. " +
+                "Sends go over HTTP; new group messages are polled (pollGroups). DMs and file sends are unavailable.",
+        )
+        .option("--poll-groups <ids>", "Comma-separated group ids to poll with --no-listen (adds to pollGroups)")
         .action(async (opts) => {
             // Perform login explicitly here — preAction hook skips "mcp".
             // jsonMode=true: Auto-login banner must not touch stdout (JSON-RPC).
@@ -295,47 +302,53 @@ export function registerMCPCommands(program) {
             }
 
             /**
+             * Handle one incoming message (live listener event or polled group message).
+             * @param {object} msg - zca-js message (UserMessage/GroupMessage)
+             */
+            function handleIncomingMessage(msg, timestamp) {
+                // Record into history first (complete view: includes self, real timestamps)
+                try {
+                    const hm = toHistoryMessage(msg);
+                    if (hm.threadId && hm.msgId) historyStore.ingest(hm.threadId, [hm]);
+                } catch {
+                    // Non-fatal — history ingest must never break live handling
+                }
+
+                // Own messages (owner or staff typing on a phone, or the agent's own sends) stay in the live
+                // buffer flagged isSelf: true. Before 1.3.0 they were dropped here, so a consumer never saw a
+                // reply typed by hand (Javis inbox missed them) while history had them. `--no-self` restores that.
+                if (msg.isSelf && opts.self === false) return;
+
+                const normalized = normalizeMessage(msg, timestamp);
+
+                // Apply thread watch filter
+                if (!filter.shouldWatch(normalized.threadId, normalized.threadType)) return;
+
+                // Apply noise filter (stickers, system msgs, short emoji)
+                if (!filter.shouldKeep(normalized)) return;
+
+                // Auto-download media (images, audio, video) in background. Not for our own sends.
+                if (!normalized.isSelf && normalized.attachment?.url && isDownloadableMedia(normalized.type)) {
+                    const threadName = nameCache?.get(normalized.threadId)?.name || null;
+                    autoDownloadMedia(normalized, {
+                        downloadDir: config.media?.downloadDir || undefined,
+                        threadName,
+                    });
+                }
+
+                buffer.push(normalized.threadId, normalized);
+                // Nobody needs a notification about a message this account sent.
+                if (!normalized.isSelf) notifier.onMessage(normalized);
+                console.error(`[mcp] Buffered ${normalized.threadType} msg from ${normalized.threadId}`);
+            }
+
+            /**
              * Attach Zalo listener handlers to the current API instance.
              * Must be called again after each re-login with the new API instance.
              * @param {object} api - zca-js API instance
              */
             function attachListenerHandlers(api) {
-                api.listener.on("message", (msg) => {
-                    // Record into history first (complete view: includes self, real timestamps)
-                    try {
-                        const hm = toHistoryMessage(msg);
-                        if (hm.threadId && hm.msgId) historyStore.ingest(hm.threadId, [hm]);
-                    } catch {
-                        // Non-fatal — history ingest must never break live handling
-                    }
-
-                    // Own messages (owner or staff typing on a phone, or the agent's own sends) stay in the live
-                    // buffer flagged isSelf: true. Before 1.3.0 they were dropped here, so a consumer never saw a
-                    // reply typed by hand (Javis inbox missed them) while history had them. `--no-self` restores that.
-                    if (msg.isSelf && opts.self === false) return;
-
-                    const normalized = normalizeMessage(msg);
-
-                    // Apply thread watch filter
-                    if (!filter.shouldWatch(normalized.threadId, normalized.threadType)) return;
-
-                    // Apply noise filter (stickers, system msgs, short emoji)
-                    if (!filter.shouldKeep(normalized)) return;
-
-                    // Auto-download media (images, audio, video) in background. Not for our own sends.
-                    if (!normalized.isSelf && normalized.attachment?.url && isDownloadableMedia(normalized.type)) {
-                        const threadName = nameCache?.get(normalized.threadId)?.name || null;
-                        autoDownloadMedia(normalized, {
-                            downloadDir: config.media?.downloadDir || undefined,
-                            threadName,
-                        });
-                    }
-
-                    buffer.push(normalized.threadId, normalized);
-                    // Nobody needs a notification about a message this account sent.
-                    if (!normalized.isSelf) notifier.onMessage(normalized);
-                    console.error(`[mcp] Buffered ${normalized.threadType} msg from ${normalized.threadId}`);
-                });
+                api.listener.on("message", (msg) => handleIncomingMessage(msg));
 
                 // Emoji reactions (1.7.0) arrive as their own event, not as a message. They go to the live buffer as
                 // `type: "reaction"` entries pointing at the message they were put on, so a consumer can show that a
@@ -461,6 +474,51 @@ export function registerMCPCommands(program) {
                 api.listener.on("error", () => {
                     // WS errors are followed by close/disconnect — suppress to avoid noise
                 });
+            }
+
+            // --no-listen: leave the WebSocket to the owner's Zalo Web tab; poll chosen groups over HTTP.
+            if (opts.listen === false) {
+                const extra = (opts.pollGroups || "")
+                    .split(",")
+                    .map((x) => x.trim())
+                    .filter(Boolean);
+                const groupIds = [...(config.pollGroups || []), ...extra];
+                const poller = new GroupPoller({
+                    api: getApi,
+                    groupIds,
+                    intervalMs: parseDuration(config.limits?.groupPollInterval ?? "90s"),
+                    count: config.limits?.groupPollCount ?? 30,
+                    statePath: join(CONFIG_DIR, "group-poll-state.json"),
+                    onSeed: (raws) => {
+                        const byThread = new Map();
+                        for (const raw of raws) {
+                            const hm = toHistoryMessage(raw);
+                            if (!hm.threadId || !hm.msgId) continue;
+                            if (!byThread.has(hm.threadId)) byThread.set(hm.threadId, []);
+                            byThread.get(hm.threadId).push(hm);
+                        }
+                        for (const [tid, msgs] of byThread) historyStore.ingest(tid, msgs);
+                    },
+                    onMessage: (raw, isGap) => {
+                        if (isGap) console.error(`[poll] group ${raw.threadId}: more new messages than one page`);
+                        handleIncomingMessage(raw, Number(raw.data.ts) || Date.now());
+                    },
+                });
+                poller.start();
+                setInterval(
+                    () => {
+                        if (syncLog.dueHeartbeat()) syncLog.heartbeat();
+                    },
+                    Math.min(15000, HEARTBEAT_MS),
+                ).unref();
+                console.error("[mcp] --no-listen: WebSocket not opened. MCP server ready.");
+                process.once("SIGINT", () => {
+                    poller.stop();
+                    notifier?.destroy();
+                    httpServer?.close();
+                    process.exit(0);
+                });
+                await new Promise(() => {});
             }
 
             // Wire listener and start
