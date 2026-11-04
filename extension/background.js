@@ -1,7 +1,7 @@
 // Pushes the Zalo Web session to the local zalo-mcp server (src/mcp/browser-sync.js):
 // on browser start, when chat.zalo.me loads, on any zalo.me cookie change (debounced) and every 15 min.
 // The server ignores pushes that change nothing, so this is cheap.
-importScripts("config.js"); // self.ZALO_MCP = { port, token }, written by `zalo-mcp mcp extension`
+importScripts("config.js"); // self.ZALO_MCP = { url, token }, written by `mcp extension --url ...`
 
 const PAGE_KEY = "zaloPage";
 let debounce = null;
@@ -13,7 +13,7 @@ async function push(reason) {
     if (cookies.length === 0) return;
     const record = { at: new Date().toISOString(), reason };
     try {
-        const res = await fetch(`http://127.0.0.1:${self.ZALO_MCP.port}/zalo/session`, {
+        const res = await fetch(self.ZALO_MCP.url, {
             method: "POST",
             headers: { "content-type": "application/json", "x-sync-token": self.ZALO_MCP.token },
             body: JSON.stringify({ ...page, cookies }),

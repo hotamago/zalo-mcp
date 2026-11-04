@@ -7,7 +7,8 @@
  * Why an extension: Chrome on Windows encrypts cookies app-bound (v20); only Chrome itself can
  * read them, so they cannot be decrypted from disk like on Linux.
  *
- * Bound to 127.0.0.1 and guarded by a random token kept in ~/.zalo-agent-cli/browser-sync-token
+ * Bound to 127.0.0.1 by default (or a private address such as the Tailscale IP, when the browser runs on
+ * another machine) and guarded by a random token kept in ~/.zalo-agent-cli/browser-sync-token
  * (0600) and baked into the extension's config.js by `browser-sync install`.
  */
 
@@ -60,12 +61,13 @@ export function sessionFingerprint({ imei, userAgent, cookie }) {
  * Start the sync endpoint.
  * @param {object} opts
  * @param {number} [opts.port]
+ * @param {string} [opts.host] - Bind address
  * @param {string} opts.token
  * @param {number} [opts.minReloginMs] - Do not log in again more often than this
  * @param {(info: {ownId: string, relogged: boolean}) => void} [opts.onSession]
  * @param {Function} [opts.login] - injectable for tests (defaults to loginWithCredentials)
  */
-export function startBrowserSync({ port = DEFAULT_SYNC_PORT, token, minReloginMs = 5 * 60 * 1000, onSession, login }) {
+export function startBrowserSync({ port = DEFAULT_SYNC_PORT, host = "127.0.0.1", token, minReloginMs = 5 * 60 * 1000, onSession, login }) {
     const doLogin = login || loginWithCredentials;
     let lastFingerprint = null;
     let lastLoginAt = 0;
@@ -151,8 +153,8 @@ export function startBrowserSync({ port = DEFAULT_SYNC_PORT, token, minReloginMs
             }
         });
     });
-    server.on("error", (e) => console.error(`[browser-sync] Cannot listen on 127.0.0.1:${port}: ${e.message}`));
-    server.listen(port, "127.0.0.1", () => console.error(`[browser-sync] Listening on 127.0.0.1:${port}`));
+    server.on("error", (e) => console.error(`[browser-sync] Cannot listen on ${host}:${port}: ${e.message}`));
+    server.listen(port, host, () => console.error(`[browser-sync] Listening on ${host}:${port}`));
     return {
         server,
         close() {

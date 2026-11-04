@@ -40,14 +40,23 @@ export function registerMCPCommands(program) {
     mcp.command("extension")
         .description("Write the companion Chrome extension (session sync) to a folder, with this machine's token")
         .requiredOption("--out <dir>", "Target folder, then load it in chrome://extensions > Load unpacked")
-        .option("--port <port>", "Port of `mcp start --browser-sync`", String(DEFAULT_SYNC_PORT))
+        .option(
+            "--url <url>",
+            "Where the browser reaches `mcp start --browser-sync`",
+            `http://127.0.0.1:${DEFAULT_SYNC_PORT}`,
+        )
         .action(async (opts) => {
-            const { cpSync, mkdirSync, writeFileSync } = await import("node:fs");
+            const { cpSync, mkdirSync, readFileSync, writeFileSync } = await import("node:fs");
             const { fileURLToPath } = await import("node:url");
             const src = fileURLToPath(new URL("../../extension/", import.meta.url));
             mkdirSync(opts.out, { recursive: true });
-            for (const f of ["manifest.json", "background.js", "content.js"]) cpSync(join(src, f), join(opts.out, f));
-            const cfg = { port: Number(opts.port), token: loadOrCreateToken() };
+            const url = new URL(opts.url);
+            for (const f of ["background.js", "content.js"]) cpSync(join(src, f), join(opts.out, f));
+            // The sync endpoint is the only non-Zalo host the extension may talk to.
+            const manifest = JSON.parse(readFileSync(join(src, "manifest.json"), "utf-8"));
+            manifest.host_permissions = ["https://*.zalo.me/*", `${url.protocol}//${url.hostname}/*`];
+            writeFileSync(join(opts.out, "manifest.json"), JSON.stringify(manifest, null, 4) + "\n");
+            const cfg = { url: `${url.origin}/zalo/session`, token: loadOrCreateToken() };
             writeFileSync(join(opts.out, "config.js"), `self.ZALO_MCP = ${JSON.stringify(cfg)};\n`);
             console.error(`Extension written to ${opts.out}`);
         });
@@ -68,6 +77,10 @@ export function registerMCPCommands(program) {
             "--browser-sync [port]",
             `Accept the Zalo Web session pushed by the companion Chrome extension (default port ${DEFAULT_SYNC_PORT})`,
         )
+        .option(
+            "--browser-sync-host <address>",
+            "Bind address for --browser-sync (default 127.0.0.1; e.g. this machine's Tailscale IP when the browser is on another device)",
+        )
         .option("--poll-groups <ids>", "Comma-separated group ids to poll with --no-listen (adds to pollGroups)")
         .action(async (opts) => {
             // Perform login explicitly here — preAction hook skips "mcp".
@@ -83,6 +96,7 @@ export function registerMCPCommands(program) {
                 const gotSession = new Promise((resolve) => (firstSession = resolve));
                 browserSync = startBrowserSync({
                     port,
+                    host: opts.browserSyncHost || "127.0.0.1",
                     token: loadOrCreateToken(),
                     onSession: () => {
                         firstSession?.();
