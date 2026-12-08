@@ -4,27 +4,27 @@
   "description": "Zalo CLI and MCP server used by Javis OS: QR sign-in, multi-account, read and send messages, group notes, reminders and polls.",
   "type": "module",
   "bin": {
-    "javis-zalo": "src/index.js",
-    "zalo-agent": "src/index.js"
+    "javis-zalo": "dist/index.js",
+    "zalo-agent": "dist/index.js"
   },
-  "main": "./src/index.js",
+  "main": "./dist/index.js",
   "files": [
-    "src/index.js",
-    "src/commands",
-    "src/core",
-    "src/mcp",
-    "src/utils",
-    "!src/**/*.test.js",
+    "dist",
+    "extension",
+    "docs",
     "LICENSE",
-    "DISCLAIMER.md",
-    "extension"
+    "DISCLAIMER.md"
   ],
   "scripts": {
-    "test": "node --test src/*.test.js src/**/*.test.js",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node --test 'src/**/*.test.ts'",
     "lint": "eslint src/",
     "lint:fix": "eslint src/ --fix",
     "format": "prettier --write src/",
-    "format:check": "prettier --check src/"
+    "format:check": "prettier --check src/",
+    "build": "tsc -p tsconfig.build.json",
+    "check": "npm run typecheck && npm run lint && npm run format:check && npm run test",
+    "prepare": "npm run build"
   },
   "repository": {
     "type": "git",
@@ -32,7 +32,7 @@
   },
   "license": "MIT",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.18.0"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.27.1",
@@ -42,11 +42,15 @@
     "https-proxy-agent": "^8.0.0",
     "node-fetch": "^3.3.0",
     "undici": "^7.24.6",
-    "zca-js": "^2.2.0",
+    "zca-js": "^2.4.0",
     "zod": "^4.3.6"
   },
   "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.20.7",
     "eslint": "^10.0.3",
-    "prettier": "^3.8.1"
+    "prettier": "^3.8.1",
+    "typescript": "~6.0.3",
+    "typescript-eslint": "^8.75.0"
   }
 }

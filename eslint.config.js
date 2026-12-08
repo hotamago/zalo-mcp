@@ -1,29 +1,30 @@
-export default [
+import tseslint from "typescript-eslint";
+
+export default tseslint.config(
     {
-        files: ["src/**/*.js"],
+        ignores: ["node_modules/", "plans/", "extension/", "*.config.js"],
+    },
+    {
+        files: ["src/**/*.ts", "test/**/*.ts"],
+        extends: [tseslint.configs.recommended],
         languageOptions: {
-            ecmaVersion: 2022,
+            ecmaVersion: 2023,
             sourceType: "module",
-            globals: {
-                console: "readonly",
-                process: "readonly",
-                Buffer: "readonly",
-                URL: "readonly",
-                URLSearchParams: "readonly",
-            },
         },
         rules: {
-            "no-unused-vars": ["warn", { argsIgnorePattern: "^_" }],
+            "@typescript-eslint/no-unused-vars": [
+                "error",
+                { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrorsIgnorePattern: "^_" },
+            ],
+            "@typescript-eslint/consistent-type-imports": ["error", { fixStyle: "inline-type-imports" }],
             "no-console": "off",
             "no-constant-condition": "warn",
             "no-debugger": "error",
-            "no-duplicate-imports": "error",
+            "no-duplicate-imports": "off",
+            "@typescript-eslint/no-duplicate-type-constituents": "off",
             "no-var": "error",
-            "prefer-const": "warn",
-            eqeqeq: ["warn", "always"],
+            "prefer-const": "error",
+            eqeqeq: ["error", "always", { null: "ignore" }],
         },
     },
-    {
-        ignores: ["node_modules/", "plans/", "*.config.js"],
-    },
-];
+);

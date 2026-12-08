@@ -11,15 +11,14 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        node-version: [20, 22]
+        node-version: [22.18, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
       - run: npm ci
-      - run: npm run lint
-      - run: npm run format:check
-      - run: npm test
-      - run: node src/index.js --version
-      - run: node src/index.js --help
+      - run: npm run check
+      - run: npm run build
+      - run: node src/index.ts --version
+      - run: node src/index.ts --help

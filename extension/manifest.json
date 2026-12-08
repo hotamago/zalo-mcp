@@ -1,10 +1,13 @@
 {
     "manifest_version": 3,
     "name": "Zalo MCP session sync",
-    "version": "1.0.0",
-    "description": "Pushes this browser's Zalo Web session (cookies, z_uuid, user agent) to the local zalo-mcp server.",
+    "version": "1.1.0",
+    "description": "Pushes this browser's Zalo Web session (cookies, z_uuid, user agent) to the local zalo-mcp server, and relays the frames of the Zalo Web tab's own connection so the server gets DMs and upload confirmations without opening a second one.",
     "permissions": ["cookies", "storage", "alarms"],
     "host_permissions": ["https://*.zalo.me/*", "http://127.0.0.1/*"],
     "background": { "service_worker": "background.js" },
-    "content_scripts": [{ "matches": ["https://chat.zalo.me/*"], "js": ["content.js"], "run_at": "document_idle" }]
+    "content_scripts": [
+        { "matches": ["https://chat.zalo.me/*"], "js": ["page-hook.js"], "run_at": "document_start", "world": "MAIN" },
+        { "matches": ["https://chat.zalo.me/*"], "js": ["content.js"], "run_at": "document_start" }
+    ]
 }

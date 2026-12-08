@@ -40,9 +40,10 @@ jobs:
           fi
           git tag "$TAG"
           git push origin "refs/tags/$TAG"
-      - name: Install from the tag tarball
+      - name: Pack and install the npm package
         run: |
-          npm install -g "https://codeload.github.com/$GITHUB_REPOSITORY/tar.gz/refs/tags/$TAG"
+          npm pack
+          npm install -g ./javis-zalo-*.tgz
           javis-zalo --version
       - name: Publish GitHub Release
         env:
