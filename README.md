@@ -1,38 +1,43 @@
-> **Fork (hotamago/zalo-mcp)** of javis-zalo 1.9.0, adding a mode that runs next to your own Zalo Web tab:
->
-> - `mcp start --no-listen` opens no WebSocket (Zalo keeps one per account), so Zalo Web stays connected.
->   Sends go over HTTP; groups listed in `pollGroups` (`~/.zalo-agent-cli/mcp-config.json`) are polled with
->   `getGroupChatHistory` every `limits.groupPollInterval` (default 90s). DMs and file sends are not available.
->   `zalo_fetch_group_history` reads any group on demand.
-> - `--browser-sync` takes the session from the companion Chrome extension (`extension/`): all zalo.me cookies,
->   `z_uuid` and the user agent, pushed on browser start, page load, cookie change and every 15 minutes, to
->   `127.0.0.1:18930` with a local token. Install: `node src/index.ts mcp extension --out <folder>`, then
->   chrome://extensions > Developer mode > Load unpacked > that folder, and open chat.zalo.me once.
-> - `login --credentials` also accepts `{z_uuid, userAgent, cookie: "<Cookie header>"}`.
+# zalo-mcp
 
-# javis-zalo
+Zalo MCP server and command-line tool for AI agents. It signs into a personal Zalo account with the
+session of the browser where you already use Zalo Web, keeps that session alive on its own, and gives
+an agent 27 tools that cover what a person does in the app: messages, files, groups, contacts, notes,
+reminders, polls, reactions and the profile.
 
-Zalo command-line tool and MCP server maintained for [Javis OS](https://github.com/blogminhquy/javis-os).
-It signs into a personal Zalo account by QR code, then reads and sends messages, manages groups,
-notes, reminders and polls, either from the terminal or through the Model Context Protocol.
+Based on [javis-zalo](https://github.com/blogminhquy/javis-zalo) by Nguyễn Minh Quý (MIT), rewritten in
+TypeScript with a new session layer and tool set. The command keeps the name `javis-zalo`.
 
 > **Unofficial API.** Personal-account features talk to Zalo through
 > [zca-js](https://github.com/RFS-ADRENO/zca-js), a reverse-engineered client. Zalo does not
 > support this and the account may be restricted or locked. Read [DISCLAIMER.md](DISCLAIMER.md).
 
+## What it adds to javis-zalo
+
+- **Session from the browser.** Reads the Zalo Web cookies and device id from Chrome, Chromium, Brave or
+  Edge on Linux and macOS, and on Windows where the browser allows it; otherwise the companion extension
+  sends them. The session is re-read every 10 minutes and recovered by itself when Zalo drops it. See
+  [docs/SESSION.md](docs/SESSION.md).
+- **Runs next to your Zalo Web tab.** `mcp start --no-listen` keeps Zalo Web connected; live messages
+  come through the extension, and groups can also be polled.
+- **Tools for agents.** One tool per area of Zalo with an `action` argument, writes that return a draft
+  until confirmed, and `zalo_call_api` for anything not covered.
+- **Strict TypeScript.** Node runs the sources directly; `npm run build` emits `dist/` for installs.
+
 ## Install
 
-Needs Node.js 22.18 or newer. Each release is a git tag, installed straight from GitHub (no npm
-account, no Git on the machine):
+Needs Node.js 22.18 or newer.
 
 ```bash
-npm install -g https://codeload.github.com/blogminhquy/javis-zalo/tar.gz/refs/tags/v1.2.0
+git clone https://github.com/hotamago/zalo-mcp
+cd zalo-mcp
+npm ci && npm run build && npm link   # installs the javis-zalo command
 ```
 
-Or run once without installing:
+Add it to an MCP client, for example Claude Code:
 
 ```bash
-npx -y https://codeload.github.com/blogminhquy/javis-zalo/tar.gz/refs/tags/v1.2.0 --help
+claude mcp add zalo -- javis-zalo mcp start --no-listen
 ```
 
 The command is `javis-zalo`. The older name `zalo-agent` is kept as an alias.
